@@ -27,10 +27,24 @@ export interface FsEntry {
   hidden: boolean
 }
 
+/** One submodule known to a repository (host git shape). */
+export interface SubmoduleInfo {
+  /** Path relative to the repository top level (the gitlink directory). */
+  path: string
+  /** Whether the working tree is populated (false = uninitialized). */
+  initialized: boolean
+  /** Whether the recorded pointer is behind the submodule HEAD ('+' prefix). */
+  ahead: boolean
+  /** Whether the submodule is in a conflicted state ('U' prefix). */
+  conflict: boolean
+}
+
 /** Git status entry (host git shape). */
 export interface GitStatusEntry {
   path: string
   xy: string
+  /** Present when the path is a gitlink (submodule) of the queried repository. */
+  submodule?: SubmoduleInfo
 }
 
 /** Git status snapshot. */
@@ -122,14 +136,30 @@ export const api = {
     call<{ ok: true }>('fs.write', scopePayload(scope, { path, content })),
   gitStatus: (scope: SessionScope, signal?: AbortSignal) =>
     call<GitStatusResult>('git.status', scopePayload(scope, {}), signal),
-  gitDiff: (scope: SessionScope, path: string | undefined, staged: boolean, signal?: AbortSignal) =>
-    call<{ diff: string }>('git.diff', scopePayload(scope, { ...(path !== undefined ? { path } : {}), staged }), signal),
-  gitStage: (scope: SessionScope, path?: string) =>
-    call<{ ok: true }>('git.stage', scopePayload(scope, { ...(path !== undefined ? { path } : {}) })),
-  gitUnstage: (scope: SessionScope, path?: string) =>
-    call<{ ok: true }>('git.unstage', scopePayload(scope, { ...(path !== undefined ? { path } : {}) })),
-  gitCommit: (scope: SessionScope, message: string) =>
-    call<{ ok: true }>('git.commit', scopePayload(scope, { message })),
+  /** Working-tree status INSIDE one submodule (top-root-relative path). */
+  gitSubmoduleStatus: (scope: SessionScope, submodule: string, signal?: AbortSignal) =>
+    call<GitStatusResult>('git.submodule.status', scopePayload(scope, { submodule }), signal),
+  gitDiff: (scope: SessionScope, path: string | undefined, staged: boolean, submodule?: string, signal?: AbortSignal) =>
+    call<{ diff: string }>('git.diff', scopePayload(scope, {
+      ...(path !== undefined ? { path } : {}),
+      staged,
+      ...(submodule !== undefined && submodule !== '' ? { submodule } : {}),
+    }), signal),
+  gitStage: (scope: SessionScope, path?: string, submodule?: string) =>
+    call<{ ok: true }>('git.stage', scopePayload(scope, {
+      ...(path !== undefined ? { path } : {}),
+      ...(submodule !== undefined && submodule !== '' ? { submodule } : {}),
+    })),
+  gitUnstage: (scope: SessionScope, path?: string, submodule?: string) =>
+    call<{ ok: true }>('git.unstage', scopePayload(scope, {
+      ...(path !== undefined ? { path } : {}),
+      ...(submodule !== undefined && submodule !== '' ? { submodule } : {}),
+    })),
+  gitCommit: (scope: SessionScope, message: string, submodule?: string) =>
+    call<{ ok: true }>('git.commit', scopePayload(scope, {
+      message,
+      ...(submodule !== undefined && submodule !== '' ? { submodule } : {}),
+    })),
   gitBranch: (scope: SessionScope, signal?: AbortSignal) =>
     call<{ current: string; names: string[] }>('git.branch', scopePayload(scope, {}), signal),
   gitCheckout: (scope: SessionScope, branch: string) =>
@@ -144,8 +174,11 @@ export const api = {
   gitCommitDiff: (scope: SessionScope, hash: string, signal?: AbortSignal) =>
     call<{ diff: string }>('git.commit-diff', scopePayload(scope, { hash }), signal),
   /** Discard the worktree changes of one file (the index is untouched). */
-  gitDiscard: (scope: SessionScope, path: string) =>
-    call<{ ok: true }>('git.discard', scopePayload(scope, { path })),
+  gitDiscard: (scope: SessionScope, path: string, submodule?: string) =>
+    call<{ ok: true }>('git.discard', scopePayload(scope, {
+      path,
+      ...(submodule !== undefined && submodule !== '' ? { submodule } : {}),
+    })),
   /** Revert one commit onto the current branch. */
   gitRevert: (scope: SessionScope, hash: string) =>
     call<{ ok: true }>('git.revert', scopePayload(scope, { hash })),

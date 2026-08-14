@@ -1492,6 +1492,80 @@
   color: var(--dsw-alias-label-primary);
 }
 
+/* Dimmed name for uninitialized submodules (nothing to expand or stage). */
+.gitNameMuted {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--dsw-font-s-14);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* Expand chevron of a submodule row (rotated 90° while expanded). */
+.gitChevron {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  transition: transform 120ms var(--ds-ease-in-out);
+}
+
+.gitChevronOpen {
+  transform: rotate(90deg);
+}
+
+/* "not initialized" tag on a deinitialized submodule row. */
+.gitSubUninit {
+  flex: none;
+  font: var(--dsw-font-xxxs-11);
+  color: var(--dsw-alias-label-tertiary);
+}
+
+/* The expanded body of a submodule: indented nested lists. */
+.gitSubInner {
+  padding-left: 18px;
+  border-left: 1px solid var(--dsw-alias-border-l1);
+  margin: 0 6px 2px 18px;
+}
+
+/* Header row of an expanded submodule (its repo-root-relative chain). */
+.gitSubHeader {
+  padding: 6px 12px 2px;
+  font: var(--dsw-font-xxxs-strong-11);
+  color: var(--dsw-alias-label-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Compact commit row inside an expanded submodule. */
+.gitSubCommit {
+  display: flex;
+  gap: 6px;
+  padding: 4px 12px 10px;
+}
+
+/* The top-level pointer hint: submodule commits are staged but not committed. */
+.gitPointerHint {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 6px 2px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.gitPointerText {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--dsw-font-xxs-12);
+  color: var(--dsw-alias-label-secondary);
+}
+
 .gitEmpty {
   padding: 4px 12px 8px;
   font: var(--dsw-font-xxs-12);

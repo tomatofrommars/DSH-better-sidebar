@@ -130,6 +130,47 @@ async function resolveGitPath(cwd: string, raw: string): Promise<string> {
   return requireAbsolute(join(root, raw))
 }
 
+/**
+ * Resolve a submodule directory for git operations. The client reports the
+ * submodule path RELATIVE TO THE TOP REPO ROOT (a plain `git status` name,
+ * possibly a nested chain like `outer/inner`); the resolved directory must
+ * stay inside that root — the path is client-supplied, so the containment
+ * check is the fence. The directory's own repository-ness is verified by the
+ * operation itself (a deinitialized submodule makes `status` report
+ * isRepo: false, which the client renders as "not initialized").
+ */
+async function submoduleDirOf(cwd: string, raw: string): Promise<string> {
+  const root = await git.repoRoot(cwd)
+  const dir = requireAbsolute(join(root, raw))
+  if (!isWithin(root, dir)) {
+    throw new SidebarError('bad-request', `submodule path "${raw}" escapes the repository root`, 400)
+  }
+  return dir
+}
+
+/**
+ * The git working directory a route operates on: the top-level repository
+ * when no `submodule` is given, otherwise the (containment-checked)
+ * submodule directory. Operations that resolve a file path resolve it
+ * against this base, so paths reported by `git status` inside the submodule
+ * (relative to the submodule root) keep their meaning.
+ *
+ * An uninitialized submodule is an EMPTY directory inside the parent work
+ * tree — git would silently run the operation against the parent repo there,
+ * so the directory must be a work-tree top itself; anything else is a
+ * bad-request error (the client never offers operations on uninitialized
+ * submodules; this is the defense in depth).
+ */
+async function gitBaseOf(cwd: string, submodule: unknown): Promise<string> {
+  if (typeof submodule !== 'string' || submodule === '') return cwd
+  const dir = await submoduleDirOf(cwd, submodule)
+  const top = await git.repoRoot(dir).catch(() => '')
+  if (top !== dir) {
+    throw new SidebarError('bad-request', `submodule "${submodule}" is not initialized`, 400)
+  }
+  return dir
+}
+
 /** How many leading bytes a binary read returns for client-side detect sniffing. */
 const READ_HEAD_LIMIT = 4096
 
@@ -242,32 +283,51 @@ function buildApi(
     },
     'git.status': async (payload) => {
       const { cwd } = cwdOf(payload)
-      return git.status(cwd)
+      return git.statusWithSubmodules(cwd)
+    },
+    // Working-tree status INSIDE one submodule (its own branch + entries,
+    // nested submodules enriched). The path is top-root-relative; an
+    // uninitialized submodule resolves to isRepo: false (graceful client
+    // degradation, no error).
+    'git.submodule.status': async (payload) => {
+      const { cwd } = cwdOf(payload)
+      const dir = await submoduleDirOf(cwd, requireString(payload, 'submodule'))
+      return git.submoduleStatusIn(dir)
     },
     'git.diff': async (payload) => {
       const { cwd } = cwdOf(payload)
-      const record = payload as { path?: unknown; staged?: unknown }
-      const path = record.path === undefined ? undefined : await resolveGitPath(cwd, requireString(payload, 'path'))
-      return { diff: await git.diff(cwd, path, record.staged === true) }
+      const record = payload as { path?: unknown; staged?: unknown; submodule?: unknown }
+      const base = await gitBaseOf(cwd, record.submodule)
+      const submoduleMode = typeof record.submodule === 'string' && record.submodule !== ''
+      const path = record.path === undefined
+        ? undefined
+        : (submoduleMode
+          ? requireAbsolute(join(base, requireString(payload, 'path')))
+          : await resolveGitPath(cwd, requireString(payload, 'path')))
+      return { diff: await git.diff(base, path, record.staged === true) }
     },
     'git.stage': async (payload) => {
       const { cwd } = cwdOf(payload)
-      const record = payload as { path?: unknown }
+      const record = payload as { path?: unknown; submodule?: unknown }
+      const base = await gitBaseOf(cwd, record.submodule)
       const path = record.path === undefined ? undefined : requireString(payload, 'path')
-      await git.stage(cwd, path)
+      await git.stage(base, path)
       return { ok: true }
     },
     'git.unstage': async (payload) => {
       const { cwd } = cwdOf(payload)
-      const record = payload as { path?: unknown }
+      const record = payload as { path?: unknown; submodule?: unknown }
+      const base = await gitBaseOf(cwd, record.submodule)
       const path = record.path === undefined ? undefined : requireString(payload, 'path')
-      await git.unstage(cwd, path)
+      await git.unstage(base, path)
       return { ok: true }
     },
     'git.commit': async (payload) => {
       const { cwd } = cwdOf(payload)
+      const record = payload as { submodule?: unknown }
+      const base = await gitBaseOf(cwd, record.submodule)
       const message = requireString(payload, 'message')
-      await git.commit(cwd, message)
+      await git.commit(base, message)
       return { ok: true }
     },
     'git.branch': async (payload) => {
@@ -296,7 +356,13 @@ function buildApi(
     },
     'git.discard': async (payload) => {
       const { cwd } = cwdOf(payload)
-      await git.discard(cwd, await resolveGitPath(cwd, requireString(payload, 'path')))
+      const record = payload as { path?: unknown; submodule?: unknown }
+      const base = await gitBaseOf(cwd, record.submodule)
+      const submoduleMode = typeof record.submodule === 'string' && record.submodule !== ''
+      const path = submoduleMode
+        ? requireAbsolute(join(base, requireString(payload, 'path')))
+        : await resolveGitPath(cwd, requireString(payload, 'path'))
+      await git.discard(base, path)
       return { ok: true }
     },
     'git.revert': async (payload) => {

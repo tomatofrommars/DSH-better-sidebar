@@ -11,11 +11,25 @@
  */
 import { spawn } from 'node:child_process'
 
+/** One submodule known to a repository (parsed from `git submodule status`). */
+export interface SubmoduleInfo {
+  /** Path relative to the repository top level (the gitlink directory). */
+  path: string
+  /** Whether the working tree is populated (false = uninitialized). */
+  initialized: boolean
+  /** Whether the recorded pointer is behind the submodule HEAD ('+' prefix). */
+  ahead: boolean
+  /** Whether the submodule is in a conflicted state ('U' prefix). */
+  conflict: boolean
+}
+
 /** A parsed `git status --porcelain=v1 -z` entry. */
 export interface GitStatusEntry {
   path: string
   /** Two-letter index/worktree status (X Y), e.g. 'M ', ' M', 'A ', '??'. */
   xy: string
+  /** Present when the path is a gitlink (submodule) of the queried repository. */
+  submodule?: SubmoduleInfo
 }
 
 /** The source-control panel snapshot. */
@@ -152,6 +166,78 @@ export async function status(cwd: string): Promise<GitStatusResult> {
     runGit(cwd, ['status', '--porcelain=v1', '-z', '--untracked-files=normal']),
   ])
   return { isRepo: true, branch, entries: parsePorcelainZ(raw) }
+}
+
+/**
+ * This repository's DIRECT submodules (parsed from `git submodule status`).
+ * Deliberately NON-recursive: nested submodules are discovered level by level
+ * when a submodule expands (each level runs this in its own working tree, so
+ * the reported paths stay relative to that level's top — the same contract
+ * `status` uses). Returns an empty map when the repo has no submodules or
+ * the command fails (no `.gitmodules`, unborn HEAD, ...).
+ */
+export async function submoduleList(cwd: string): Promise<Map<string, SubmoduleInfo>> {
+  const map = new Map<string, SubmoduleInfo>()
+  const out = await runGit(cwd, ['submodule', 'status']).catch(() => '')
+  for (const line of out.split('\n')) {
+    if (line.trim() === '') continue
+    // Format: <flag><40-hex> <path> (<describe>)? — the flag occupies one
+    // leading column (' ' clean, '-' uninitialized, '+' pointer ahead of the
+    // recorded commit, 'U' merge conflict) and the 40-hex hash always follows
+    // immediately, so the path starts at column 42. The describe part is
+    // optional (absent for uninitialized entries) and may itself contain
+    // spaces ('(heads/main)'), so it is stripped from the end.
+    const flag = line[0]
+    if (line.length < 42) continue
+    const path = line.slice(42).replace(/\s+\([^)]*\)\s*$/, '').trim()
+    if (path === '') continue
+    map.set(path, { path, initialized: flag !== '-', ahead: flag === '+', conflict: flag === 'U' })
+  }
+  return map
+}
+
+/**
+ * Status inside one submodule DIRECTORY (already resolved). Guards against
+ * uninitialized work trees: a deinitialized submodule is an empty directory
+ * inside the parent work tree, where git would happily report the PARENT
+ * repository — so the directory must be a work-tree top itself before any
+ * status runs there. Returns isRepo: false when it is not (the client renders
+ * that as "not initialized").
+ */
+export async function submoduleStatusIn(dir: string): Promise<GitStatusResult> {
+  try {
+    const top = await repoRoot(dir)
+    if (top !== dir) return { isRepo: false, entries: [] }
+  } catch {
+    return { isRepo: false, entries: [] }
+  }
+  return statusWithSubmodules(dir)
+}
+
+/**
+ * Working-tree status with submodule entries enriched: every gitlink row
+ * carries its {@link SubmoduleInfo} so the client can offer expansion,
+ * distinguish dirty vs pointer-ahead states, and degrade gracefully for
+ * uninitialized submodules. Not a repo → passes the plain result through.
+ */
+export async function statusWithSubmodules(cwd: string): Promise<GitStatusResult> {
+  const result = await status(cwd)
+  if (!result.isRepo) return result
+  const submodules = await submoduleList(cwd).catch(() => new Map<string, SubmoduleInfo>())
+  if (submodules.size === 0) return result
+  const entries = result.entries.map(entry => {
+    const info = submodules.get(entry.path)
+    return info === undefined ? entry : { ...entry, submodule: info }
+  })
+  // Uninitialized submodules never appear in `git status` (an empty dir is
+  // not a change): surface them explicitly ('  ' = no changes) so the panel
+  // can degrade gracefully instead of silently hiding the gitlink row.
+  for (const [path, info] of submodules) {
+    if (!info.initialized && !entries.some(entry => entry.path === path)) {
+      entries.push({ path, xy: '  ', submodule: info })
+    }
+  }
+  return { ...result, entries }
 }
 
 /** Diff text of the worktree (unstaged) or the index (staged). */

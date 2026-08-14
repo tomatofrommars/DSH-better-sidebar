@@ -44,13 +44,14 @@ export function DiffTab(props: { sessionId: string; cwd: string | undefined; dif
           if (!cancelled) setData({ diff: result.diff })
           return
         }
-        let result = await api.gitDiff(scope, diff.path, diff.staged)
+        const submodule = diff.kind === 'worktree' ? diff.submodule : undefined
+        let result = await api.gitDiff(scope, diff.path, diff.staged, submodule)
         if (result.diff === '') {
           // The requested side is empty — try the OTHER side once: the ref
           // may predate the staged-flag fix, or the change moved sides (a
           // file staged after its tab opened). Both sides empty means the
           // file genuinely has no text changes.
-          const other = await api.gitDiff(scope, diff.path, !diff.staged)
+          const other = await api.gitDiff(scope, diff.path, !diff.staged, submodule)
           if (other.diff !== '') result = other
         }
         if (result.diff !== '') {
@@ -59,8 +60,11 @@ export function DiffTab(props: { sessionId: string; cwd: string | undefined; dif
         }
         // Empty diff: an untracked file (git diff never lists it) falls back
         // to a full-file addition; anything else is a genuine no-text-change.
-        if (diff.untracked === true && !diff.staged) {
-          const text = await api.fsRead(scope, diff.path)
+        // A submodule file reads through the top-root-relative path (the
+        // fs.read route resolves against the top repository root).
+        if (diff.untracked === true && !diff.staged && diff.kind === 'worktree') {
+          const readPath = submodule !== undefined && submodule !== '' ? `${submodule}/${diff.path}` : diff.path
+          const text = await api.fsRead(scope, readPath)
           if (!cancelled) {
             setData(text.kind === 'text' ? { diff: '', untracked: text.content } : { diff: '' })
           }
@@ -98,7 +102,13 @@ export function DiffTab(props: { sessionId: string; cwd: string | undefined; dif
       {!loading && error === null && data !== null && (
         <>
           {data.untracked !== undefined
-            ? <DiffView diff="" untrackedPath={diff.kind === 'worktree' ? diff.path : ''} untrackedContent={data.untracked} />
+            ? <DiffView
+                diff=""
+                untrackedPath={diff.kind === 'worktree'
+                  ? (diff.submodule !== undefined && diff.submodule !== '' ? `${diff.submodule}/${diff.path}` : diff.path)
+                  : ''}
+                untrackedContent={data.untracked}
+              />
             : <DiffView diff={data.diff} />}
           {data.diff === '' && data.untracked === undefined && (
             <div className={css.gitEmpty}>{t('diffEmpty')}</div>
